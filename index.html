@@ -279,6 +279,24 @@
     display: grid; place-items: center; font-size: 15px; font-weight: 800;
   }
 
+  /* Report chooser — only drawn when the phone remembers more than one. */
+  .pickerlbl {
+    font-size: 11.5px; font-weight: 600; color: var(--ink-2);
+    text-transform: uppercase; letter-spacing: .07em; margin-bottom: 9px;
+  }
+  .picker { display: flex; flex-wrap: wrap; gap: 8px; }
+  .chip {
+    min-height: 46px; padding: 10px 16px;
+    border: 2px solid var(--line); border-radius: 14px;
+    background: var(--surface); color: var(--ink);
+    font-family: inherit; font-size: 16px; font-weight: 700;
+    cursor: pointer; font-variant-numeric: tabular-nums;
+  }
+  .chip[aria-pressed="true"] {
+    border-color: var(--primary); background: var(--primary-soft); color: var(--primary);
+  }
+  .chip:active { background: var(--line); }
+
   .trail { list-style: none; margin: 0; padding: 0; }
   .trail li { display: flex; gap: 14px; padding-bottom: 22px; position: relative; }
   .trail li:last-child { padding-bottom: 0; }
@@ -314,6 +332,11 @@
 </style>
 </head>
 <body>
+
+<div class="setupwarn" id="setupWarn" hidden>
+  WasteWise.ENDPOINT is not set. Paste your Apps Script web app URL into this
+  page before putting it on site — reports cannot be sent until you do.
+</div>
 
 <div class="app">
   <div class="bar">
@@ -537,6 +560,11 @@
       <span id="statusErrText"></span>
     </div>
 
+    <div id="stPicker" hidden>
+      <div class="pickerlbl">Your reports &mdash; tap one to see it</div>
+      <div class="picker" id="stChips" role="group" aria-label="Your reports"></div>
+    </div>
+
     <div id="statusBody" hidden>
       <div class="slab" style="background:var(--surface)">
         <div class="lbl">Your report</div>
@@ -561,7 +589,7 @@
   /* ================================================================
      1. PASTE YOUR APPS SCRIPT WEB APP URL HERE
      ================================================================ */
-  WasteWise.ENDPOINT = 'https://script.google.com/macros/s/AKfycbyxhWEM8N5wr4K1p2y_rMvEN3nKl-vJ2sH9zLSYIGSpHnYgc0HFqrJUOe5BUOG39ZTI/exec';
+  WasteWise.ENDPOINT = 'https://script.google.com/macros/s/AKfycbyACbIkC-CK4Vhd6diIIpbhmYbdF8dbAGJ6dZBdyAz1TVPrHhGt0l7iFr--dateaBE/exec';
 
   /* ================================================================
      2. ONE ENTRY PER QR STICKER
@@ -585,12 +613,15 @@
 
   el('hotspotName').textContent = HOTSPOT;
   el('hotspotId').textContent = hotspotId ? 'Block 6 · Point ' + hotspotId : 'Desa Mentari';
-  el('hotspotEcho').textContent = HOTSPOT + ', Block 6';
+  /* Without a ?h= parameter HOTSPOT is already "Block 6", and appending the
+     block again reads "Block 6, Block 6". */
+  el('hotspotEcho').textContent = HOTSPOT === 'Block 6' ? HOTSPOT : HOTSPOT + ', Block 6';
 
   /* ------------------------------------------------------------ state */
 
   var draft = { photo: null, problem: null, source: 'camera' };
   var lastReportNo = null;
+  var shownReportNo = null;   /* which remembered report the status screen shows */
 
   /* ---------------------------------------------------------- screens */
 
@@ -733,6 +764,7 @@
         if (!res.ok) { showSendError(friendly(res.error)); return; }
 
         lastReportNo = res.reportNo;
+        shownReportNo = res.reportNo;   /* a new report becomes the one on show */
         WasteWise.remember(res.reportNo);
         el('doneNo').textContent = 'Report no. ' + res.reportNo + ' · sent ' + timeNow();
 
@@ -856,16 +888,53 @@
 
   /* ------------------------------------------------------- the status */
 
+  /**
+   * The phone remembers the last 10 report numbers, so show all of them and
+   * let the resident tap between them. Only one is ever fetched at a time.
+   */
   function loadStatus() {
-    var mine = WasteWise.mine();
-    var no = lastReportNo || mine[mine.length - 1];
+    var list = WasteWise.mine();
+    if (lastReportNo && list.indexOf(lastReportNo) === -1) list.push(lastReportNo);
 
+    var no = shownReportNo || lastReportNo || list[list.length - 1];
+    if (list.indexOf(no) === -1 && no) list.push(no);
+
+    drawPicker(list, no);
+    fetchStatus(no);
+  }
+
+  function drawPicker(list, current) {
+    var wrap = el('stPicker');
+    var chips = el('stChips');
+
+    /* One report needs no chooser — the card below already names it. */
+    if (list.length < 2) { wrap.hidden = true; return; }
+
+    wrap.hidden = false;
+    chips.textContent = '';
+
+    list.slice().reverse().forEach(function (n) {
+      var b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'chip';
+      b.textContent = 'No. ' + n;
+      b.setAttribute('aria-pressed', String(n === current));
+      b.addEventListener('click', function () {
+        if (n === shownReportNo) return;
+        shownReportNo = n;
+        loadStatus();
+      });
+      chips.appendChild(b);
+    });
+  }
+
+  function fetchStatus(no) {
     el('statusLoading').hidden = true;
     el('statusEmpty').hidden = true;
     el('statusErr').hidden = true;
     el('statusBody').hidden = true;
 
-    if (!no) { el('statusEmpty').hidden = false; return; }
+    if (!no) { el('stPicker').hidden = true; el('statusEmpty').hidden = false; return; }
 
     el('statusLoading').hidden = false;
 
